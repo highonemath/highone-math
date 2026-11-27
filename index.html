@@ -7268,7 +7268,7 @@ function renderTeacherList(){
   var list=DB.teachers||[];
   if(!list.length){ el.innerHTML='<div style="color:var(--mu);font-size:12px;padding:8px;">등록된 선생님이 없습니다</div>'; return; }
   el.innerHTML=list.map(function(t){
-    var cnt=DB.students.filter(function(s){return s.teacher===t;}).length;
+    var cnt=DB.students.filter(function(s){return tEq(s.teacher,t);}).length;
     return '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--sf);border-radius:8px;border:1px solid var(--bd);">'
       +'<span style="font-size:13px;font-weight:700;">'+escHtml(t)+' <span style="font-size:11px;font-weight:400;color:var(--mu);">담당 '+cnt+'명</span></span>'
       +'<button class="btn btn-ng btn-xs" onclick="removeTeacher(\''+escHtml(t).replace(/'/g,"\\'")+'\')">삭제</button>'
@@ -7286,7 +7286,7 @@ function fillMergeDropdowns(){
   var fromHtml='<option value="">합칠 선생님</option>';
   var toHtml='<option value="">남길 선생님</option>';
   list.forEach(function(t){
-    var cnt=DB.students.filter(function(s){return s.teacher===t;}).length;
+    var cnt=DB.students.filter(function(s){return tEq(s.teacher,t);}).length;
     fromHtml+='<option value="'+escHtml(t)+'">'+escHtml(t)+' ('+cnt+'명)</option>';
     toHtml+='<option value="'+escHtml(t)+'">'+escHtml(t)+' ('+cnt+'명)</option>';
   });
@@ -7318,10 +7318,48 @@ function mergeTeachers(){
 }
 
 // 선생님 필터 드롭다운 채우기 (현재 선택 유지)
+// === 담당 선생님 이름 매칭 유틸 ===
+// 계정에 등록된 이름과 학생의 담당 선생님 표기가 미세하게 다른 경우
+// (앞뒤·중간 공백, 전각 공백, '선생님/쌤' 접미사 등) 0명으로 보이는 문제를 방지한다.
+function normTeacherName(v){
+  var t = String(v==null ? '' : v);
+  try{ t = t.normalize('NFC'); }catch(e){}
+  t = t.replace(/[\s\u00A0\u3000]+/g, '');          // 모든 공백 제거
+  t = t.replace(/(선생님|선생|쌤|티처|teacher)$/i, ''); // 흔한 접미사 제거
+  return t;
+}
+// 두 담당 이름이 사실상 같은지 (정확 일치 + 표기 차이 흡수)
+function tEq(a, b){
+  if(a === b) return true;
+  var na = normTeacherName(a), nb = normTeacherName(b);
+  return !!na && na === nb;
+}
+// 학생의 담당 선생님이 명단에 없는지 (표기 차이는 같은 사람으로 인정)
+function isNoTeacher(s, teachers){
+  if(!s || !s.teacher) return true;
+  var list = teachers || DB.teachers || [];
+  for(var i=0;i<list.length;i++){ if(tEq(list[i], s.teacher)) return false; }
+  return true;
+}
+// 계정 이름을 실제 데이터에 쓰인 정식 표기로 변환
+// (DB.teachers → 학생 데이터 순으로 찾고, 없으면 원래 이름 그대로)
+function resolveTeacherName(name){
+  if(!name) return name;
+  var list = DB.teachers || [];
+  var i;
+  for(i=0;i<list.length;i++){ if(list[i] === name) return list[i]; }
+  for(i=0;i<list.length;i++){ if(tEq(list[i], name)) return list[i]; }
+  var studs = DB.students || [];
+  for(i=0;i<studs.length;i++){ if(studs[i].teacher === name) return name; }
+  for(i=0;i<studs.length;i++){ if(tEq(studs[i].teacher, name)) return studs[i].teacher; }
+  return name;
+}
 // 현재 로그인한 일반 선생님의 담당 이름 (관리자면 null = 제한 없음)
 function getMyTeacherName(){
   if(window.isAdmin) return null;               // 관리자: 제한 없음
-  if(window._teacherLogin && window._teacherLogin.name) return window._teacherLogin.name;
+  if(window._teacherLogin && window._teacherLogin.name){
+    return resolveTeacherName(window._teacherLogin.name);
+  }
   return null;
 }
 
@@ -7334,7 +7372,7 @@ function fillTeacherFilter(){
 
   // 일반 선생님: 본인 반만, 자동 선택, 변경 불가
   if(myName){
-    var myCnt=DB.students.filter(function(s){return s.teacher===myName;}).length;
+    var myCnt=DB.students.filter(function(s){return tEq(s.teacher,myName);}).length;
     sel.innerHTML='<option value="'+escHtml(myName)+'">'+escHtml(myName)+' 선생님 ('+myCnt+'명)</option>';
     sel.value=myName;
     sel.disabled=true; // 다른 반 선택 불가
@@ -7345,10 +7383,10 @@ function fillTeacherFilter(){
   sel.disabled=false;
   var html='<option value="">👨‍🏫 담당 선생님 선택</option>';
   (DB.teachers||[]).forEach(function(t){
-    var cnt=DB.students.filter(function(s){return s.teacher===t;}).length;
+    var cnt=DB.students.filter(function(s){return tEq(s.teacher,t);}).length;
     html+='<option value="'+escHtml(t)+'">'+escHtml(t)+' 선생님 ('+cnt+'명)</option>';
   });
-  var noneCnt=DB.students.filter(function(s){return !s.teacher||(DB.teachers||[]).indexOf(s.teacher)<0;}).length;
+  var noneCnt=DB.students.filter(function(s){return isNoTeacher(s);}).length;
   if(noneCnt>0) html+='<option value="__none__">❓ 담당 미지정 ('+noneCnt+'명)</option>';
   sel.innerHTML=html;
   if(cur && (sel.querySelector('option[value="'+cur.replace(/"/g,'')+'"]')||cur==='__none__')) sel.value=cur;
@@ -7362,7 +7400,7 @@ function showTeacherSelectGuide(){
   var _ci=document.getElementById('stdCountInfo');
   if(_ci) _ci.textContent='선생님을 선택하면 학생이 표시됩니다';
   var teachers=(DB.teachers||[]).slice().sort(function(a,b){return a.localeCompare(b,'ko');});
-  var noneCnt=DB.students.filter(function(s){return !s.teacher||(DB.teachers||[]).indexOf(s.teacher)<0;}).length;
+  var noneCnt=DB.students.filter(function(s){return isNoTeacher(s);}).length;
 
   if(teachers.length===0 && noneCnt===0){
     document.getElementById('stdGrid').innerHTML='<div style="grid-column:1/-1;text-align:center;padding:50px 20px;color:var(--mu);">'
@@ -7419,7 +7457,7 @@ function renderStatsDashboard(){
 
   // 선생님 목록 (가나다) + 미지정
   var teachers=(DB.teachers||[]).slice().sort(function(a,b){return a.localeCompare(b,'ko');});
-  var hasNone=students.some(function(s){return !s.teacher||teachers.indexOf(s.teacher)<0;});
+  var hasNone=students.some(function(s){return isNoTeacher(s,teachers);});
 
   // 교차 집계: byTeacher[선생님][학년키]=수
   var byTeacher={};
@@ -7533,7 +7571,7 @@ function toggleAttendanceStats(btn){
 // === 일반 선생님용 통계: 본인 반 + 전체 학년별 학생수 ===
 function renderTeacherStats(box, students, myName, gradeKeys, gradeLabels, gradeColors){
   // 본인 반 학생
-  var mine=students.filter(function(s){return s.teacher===myName;});
+  var mine=students.filter(function(s){return tEq(s.teacher,myName);});
   var myTotal=mine.length;
 
   // 본인 반 학년별 집계
@@ -7638,7 +7676,7 @@ function renderAttendanceStatsSection(){
   // 이 학년의 학생들 (담당 선생님별로 묶기)
   var gradeStudents = DB.students.filter(function(s){return GRADE_KEY_MAP[s.grade]===gradeKey;});
   var teachers=(DB.teachers||[]).slice().sort(function(a,b){return a.localeCompare(b,'ko');});
-  var hasNone = gradeStudents.some(function(s){return !s.teacher || teachers.indexOf(s.teacher)<0;});
+  var hasNone = gradeStudents.some(function(s){return isNoTeacher(s,teachers);});
   var rowKeys = teachers.filter(function(t){return gradeStudents.some(function(s){return s.teacher===t;});});
   if(hasNone) rowKeys.push('__none__');
 
@@ -7668,7 +7706,7 @@ function renderAttendanceStatsSection(){
   rowKeys.forEach(function(t,ri){
     var label = (t==='__none__') ? '❓ 미지정' : t;
     var rowStudents = gradeStudents.filter(function(s){
-      return (t==='__none__') ? (!s.teacher||teachers.indexOf(s.teacher)<0) : (s.teacher===t);
+      return (t==='__none__') ? isNoTeacher(s,teachers) : tEq(s.teacher,t);
     });
     var rowBg = ri%2===0 ? 'var(--bg)' : 'var(--sf)';
     html += '<tr style="background:'+rowBg+';">';
@@ -7788,8 +7826,8 @@ function renderStudents(){
   }
 
   var students = DB.students.filter(function(s){
-    var tMatch = (teacherFilter==='__none__') ? (!s.teacher || (DB.teachers||[]).indexOf(s.teacher)<0)
-                                              : (s.teacher===teacherFilter);
+    var tMatch = (teacherFilter==='__none__') ? isNoTeacher(s)
+                                              : tEq(s.teacher,teacherFilter);
     var gMatch = !gradeFilter || GRADE_KEY_MAP[s.grade]===gradeFilter;
     return tMatch && gMatch;
   });
@@ -7797,11 +7835,11 @@ function renderStudents(){
   // 통계 (학년별 카드): 관리자는 선택된 선생님 반, 일반 선생님은 본인 반 + 전체 비교
   var myNameForStats = getMyTeacherName();
   var statSource = myNameForStats
-    ? DB.students.filter(function(s){return s.teacher===myNameForStats;})  // 일반 선생님: 본인 반
+    ? DB.students.filter(function(s){return tEq(s.teacher,myNameForStats);})  // 일반 선생님: 본인 반
     : (teacherFilter==='__none__'
-        ? DB.students.filter(function(s){return !s.teacher||(DB.teachers||[]).indexOf(s.teacher)<0;})
+        ? DB.students.filter(function(s){return isNoTeacher(s);})
         : teacherFilter
-          ? DB.students.filter(function(s){return s.teacher===teacherFilter;})  // 관리자: 선택 선생님 반
+          ? DB.students.filter(function(s){return tEq(s.teacher,teacherFilter);})  // 관리자: 선택 선생님 반
           : DB.students);  // 관리자: 선생님 미선택 시 전체
   var grades = {};
   statSource.forEach(function(s){
@@ -7920,6 +7958,39 @@ function renderStudents(){
   document.getElementById('stdEmpty').style.display = students.length===0?'block':'none';
   var ci=document.getElementById('stdCountInfo');
   if(ci) ci.innerHTML='<b style="color:var(--pr);">'+students.length+'명</b> 표시 중';
+
+  // 일반 선생님인데 담당 학생이 0명이면 원인 진단 안내
+  if(students.length===0 && myName && (DB.students||[]).length>0){
+    document.getElementById('stdEmpty').style.display='none';
+    var acctName = (window._teacherLogin && window._teacherLogin.name) || myName;
+    var namesMap = {};
+    (DB.students||[]).forEach(function(s){
+      var t = (s.teacher==null || s.teacher==='') ? '(담당 미지정)' : s.teacher;
+      namesMap[t] = (namesMap[t]||0)+1;
+    });
+    var rows = Object.keys(namesMap).sort(function(a,b){return namesMap[b]-namesMap[a];})
+      .map(function(t){
+        var near = tEq(t, acctName);
+        return '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 10px;border-radius:6px;'
+          + (near?'background:#fff4d6;font-weight:700;':'') + '">'
+          + '<span>' + escHtml(t) + (near?' ← 이름이 거의 같습니다':'') + '</span>'
+          + '<span style="color:var(--mu);">' + namesMap[t] + '명</span></div>';
+      }).join('');
+    document.getElementById('stdGrid').innerHTML =
+      '<div style="grid-column:1/-1;padding:28px 22px;color:var(--dk);">'
+      + '<div style="text-align:center;font-size:38px;margin-bottom:10px;">🔍</div>'
+      + '<div style="text-align:center;font-size:15px;font-weight:800;margin-bottom:6px;">담당으로 등록된 학생이 없습니다</div>'
+      + '<div style="text-align:center;font-size:12px;color:var(--mu);margin-bottom:16px;">'
+      + '로그인 계정의 이름과 학생에 저장된 담당 선생님 이름이 서로 다르면 이렇게 표시됩니다.</div>'
+      + '<div style="max-width:460px;margin:0 auto;background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:12px 14px;">'
+      + '<div style="font-size:12px;margin-bottom:8px;">내 계정 이름: <b>' + escHtml(acctName) + '</b></div>'
+      + '<div style="font-size:12px;color:var(--mu);margin-bottom:6px;">학생에 저장된 담당 선생님</div>'
+      + '<div style="font-size:12px;">' + rows + '</div>'
+      + '<div style="font-size:11px;color:var(--mu);margin-top:10px;line-height:1.6;">'
+      + '위 목록에 내 이름이 있는데도 0명이면 관리자에게 알려 주세요.<br>'
+      + '관리자는 <b>선생님 명단 관리</b>에서 이름을 통일하거나, 계정 이름을 학생 데이터와 똑같이 맞추면 해결됩니다.</div>'
+      + '</div></div>';
+  }
 
   // 선택 도구 바 표시 + 이전 선택 상태 복원
   var selBar=document.getElementById('stdSelectBar');
@@ -14286,7 +14357,7 @@ function _fillPrintStudents(){
     return;
   }
   DB.students.filter(function(s){
-    var tMatch = !teacher || s.teacher===teacher;
+    var tMatch = !teacher || tEq(s.teacher,teacher);
     var gMatch = !gradeKey || GRADE_KEY_MAP[s.grade]===gradeKey;
     return tMatch && gMatch;
   }).forEach(function(s){
@@ -14310,7 +14381,7 @@ function onPrintClassTeacherChange(){
   if(!pg) return;
   pg.innerHTML='<option value="">학년을 선택하세요</option>';
   var grades={};
-  DB.students.filter(function(s){ return !teacher||s.teacher===teacher; })
+  DB.students.filter(function(s){ return !teacher||tEq(s.teacher,teacher); })
     .forEach(function(s){ var gk=GRADE_KEY_MAP[s.grade]; if(gk) grades[gk]=true; });
   GRADE_LIST.forEach(function(g){ if(grades[g.key]) pg.innerHTML+='<option value="'+g.key+'">'+g.label+'</option>'; });
   _fillClassPrintExams('');
@@ -15165,7 +15236,7 @@ function fillScoreTeacher(){
   var preOpt = '<option value="__pre__">🎓 예비고1 모의고사 ('+((DB.preStudents||[]).length)+'명)</option>';
   if(myName){
     // 일반 선생님: 본인 고정 (+ 예비고1 모드는 공통 사용)
-    var myCnt = DB.students.filter(function(s){return s.teacher===myName;}).length;
+    var myCnt = DB.students.filter(function(s){return tEq(s.teacher,myName);}).length;
     sel.innerHTML = '<option value="'+escHtml(myName)+'">'+escHtml(myName)+' 선생님 ('+myCnt+'명)</option>' + preOpt;
     sel.disabled = false;
     if(window._scoreTeacher!=='__pre__') window._scoreTeacher = myName;
@@ -15176,10 +15247,10 @@ function fillScoreTeacher(){
     var html = '<option value="">👨‍🏫 선생님 선택</option>';
     html += '<option value="__all__">📋 전체 학생</option>';
     (DB.teachers||[]).forEach(function(t){
-      var cnt = DB.students.filter(function(s){return s.teacher===t;}).length;
+      var cnt = DB.students.filter(function(s){return tEq(s.teacher,t);}).length;
       html += '<option value="'+escHtml(t)+'">'+escHtml(t)+' 선생님 ('+cnt+'명)</option>';
     });
-    var noneCnt = DB.students.filter(function(s){return !s.teacher||(DB.teachers||[]).indexOf(s.teacher)<0;}).length;
+    var noneCnt = DB.students.filter(function(s){return isNoTeacher(s);}).length;
     if(noneCnt>0) html += '<option value="__none__">❓ 담당 미지정 ('+noneCnt+'명)</option>';
     html += preOpt;
     sel.innerHTML = html;
@@ -15223,8 +15294,8 @@ function fillScoreStudents(){
 
   var list = DB.students.filter(function(s){
     if(pick==='__all__') return true;
-    if(pick==='__none__') return !s.teacher || (DB.teachers||[]).indexOf(s.teacher)<0;
-    return s.teacher===pick;
+    if(pick==='__none__') return isNoTeacher(s);
+    return tEq(s.teacher,pick);
   });
   // 학년 순 → 이름 순 정렬
   list.sort(function(a,b){
@@ -15531,7 +15602,7 @@ function fillAnaTeacher(){
 
   var preOptA = '<option value="__pre__">🎓 예비고1 모의고사 ('+((DB.preStudents||[]).length)+'명)</option>';
   if(myName){
-    var myCnt = DB.students.filter(function(s){return s.teacher===myName;}).length;
+    var myCnt = DB.students.filter(function(s){return tEq(s.teacher,myName);}).length;
     sel.innerHTML = '<option value="'+escHtml(myName)+'">'+escHtml(myName)+' 선생님 ('+myCnt+'명)</option>' + preOptA;
     sel.disabled = false;
     if(window._anaTeacher!=='__pre__') window._anaTeacher = myName;
@@ -15541,10 +15612,10 @@ function fillAnaTeacher(){
     var html = '<option value="">👨‍🏫 선생님 선택</option>';
     html += '<option value="__all__">📋 전체 학생</option>';
     (DB.teachers||[]).forEach(function(t){
-      var cnt = DB.students.filter(function(s){return s.teacher===t;}).length;
+      var cnt = DB.students.filter(function(s){return tEq(s.teacher,t);}).length;
       html += '<option value="'+escHtml(t)+'">'+escHtml(t)+' 선생님 ('+cnt+'명)</option>';
     });
-    var noneCnt = DB.students.filter(function(s){return !s.teacher||(DB.teachers||[]).indexOf(s.teacher)<0;}).length;
+    var noneCnt = DB.students.filter(function(s){return isNoTeacher(s);}).length;
     if(noneCnt>0) html += '<option value="__none__">❓ 담당 미지정 ('+noneCnt+'명)</option>';
     html += preOptA;
     sel.innerHTML = html;
@@ -15571,8 +15642,8 @@ function fillAnaStudents(){
 
   var list = DB.students.filter(function(s){
     if(pick==='__all__') return true;
-    if(pick==='__none__') return !s.teacher || (DB.teachers||[]).indexOf(s.teacher)<0;
-    return s.teacher===pick;
+    if(pick==='__none__') return isNoTeacher(s);
+    return tEq(s.teacher,pick);
   });
   list.sort(function(a,b){
     var ga=GRADE_ORDER.indexOf(GRADE_KEY_MAP[a.grade]||''), gb=GRADE_ORDER.indexOf(GRADE_KEY_MAP[b.grade]||'');
@@ -16171,7 +16242,7 @@ function runClassAnalysis(){
   // ── 담당반 학생 (선생님 + 학년 일치)
   var classStudents = DB.students.filter(function(s){
     var gradeMatch = GRADE_KEY_MAP[s.grade]===gk;
-    var teacherMatch = !teacher || s.teacher===teacher;
+    var teacherMatch = !teacher || tEq(s.teacher,teacher);
     return gradeMatch && teacherMatch;
   });
 
@@ -16977,7 +17048,7 @@ function doPrintClass(){
   var g = GRADE_LIST.find(function(x){return x.key===gk;});
 
   var students = DB.students.filter(function(s){
-    return GRADE_KEY_MAP[s.grade]===gk && (!teacher || s.teacher===teacher);
+    return GRADE_KEY_MAP[s.grade]===gk && (!teacher || tEq(s.teacher,teacher));
   });
   if(!students.length){ toast('해당 조건의 학생이 없습니다','ng'); return; }
 
